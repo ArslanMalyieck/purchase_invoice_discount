@@ -1,0 +1,11 @@
+[project]
+name = "purchase_invoice_discount"
+description = "Purchase Invoice special discount without changing tax amounts"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = []
+
+[build-system]
+requires = ["flit_core>=3.4,<4"]
+build-backend = "flit_core.buildapi"
