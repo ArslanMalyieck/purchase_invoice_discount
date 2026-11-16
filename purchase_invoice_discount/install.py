@@ -85,7 +85,6 @@ def get_custom_fields():
 				"insert_after": "description",
 				"hidden": 1,
 				"read_only": 1,
-				"no_copy": 1,
 				"print_hide": 1,
 			},
 		],
@@ -95,6 +94,12 @@ def get_custom_fields():
 def ensure_custom_fields():
 	# update=False preserves any site-specific layout or label changes.
 	create_custom_fields(get_custom_fields(), update=False)
+	# The generated row marker must survive copy_doc() so returns, amendments
+	# and duplicate documents can remove and rebuild exactly one generated row.
+	marker = f"Purchase Taxes and Charges-{MARKER_FIELD}"
+	if frappe.db.exists("Custom Field", marker):
+		if frappe.db.get_value("Custom Field", marker, "no_copy"):
+			frappe.db.set_value("Custom Field", marker, "no_copy", 0)
 	frappe.clear_cache(doctype="Purchase Invoice")
 	frappe.clear_cache(doctype="Purchase Taxes and Charges")
 

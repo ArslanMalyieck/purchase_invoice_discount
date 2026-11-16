@@ -1,2 +1,5 @@
+[pre_model_sync]
+# No pre-model-sync patches.
+
 [post_model_sync]
 purchase_invoice_discount.patches.v1.create_custom_fields

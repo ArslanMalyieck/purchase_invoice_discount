@@ -52,16 +52,30 @@ def validate_single_marker_row(doc):
 
 
 def tax_snapshot(doc):
-	"""Snapshot non-marker tax rows for tax-invariance validation."""
+	"""Snapshot non-marker tax rows for tax-invariance validation.
+
+	Rows are grouped by stable attributes rather than idx so reordering a
+	generated row does not create a false mismatch.
+	"""
 	result = {}
 	for row in doc.get("taxes") or []:
 		if row.get("custom_is_purchase_invoice_discount"):
 			continue
-		key = (row.idx, row.account_head, row.charge_type, row.add_deduct_tax, row.category)
-		result[key] = (
-			flt(row.tax_amount_after_discount_amount),
-			flt(row.base_tax_amount_after_discount_amount),
+		key = (
+			row.account_head,
+			row.charge_type,
+			row.add_deduct_tax,
+			row.category,
+			row.description,
 		)
+		result.setdefault(key, []).append(
+			(
+				flt(row.tax_amount_after_discount_amount),
+				flt(row.base_tax_amount_after_discount_amount),
+			)
+		)
+	for values in result.values():
+		values.sort()
 	return result
 
 
@@ -71,10 +85,13 @@ def validate_tax_invariance(before, doc):
 		frappe.throw(_("The special discount must not add, remove or reorder other tax rows."))
 	for key, values in before.items():
 		new_values = after[key]
-		if abs(values[0] - new_values[0]) > TOLERANCE or abs(values[1] - new_values[1]) > TOLERANCE:
-			frappe.throw(
-				_(
-					"Tax row {0} would change from {1} to {2}. "
-					"The post-tax discount is not compatible with this tax configuration."
-				).format(key[1], values[0], new_values[0])
-			)
+		if len(values) != len(new_values):
+			frappe.throw(_("The special discount must not duplicate other tax rows."))
+		for old, new in zip(values, new_values):
+			if abs(old[0] - new[0]) > TOLERANCE or abs(old[1] - new[1]) > TOLERANCE:
+				frappe.throw(
+					_(
+						"Tax row {0} would change from {1} to {2}. "
+						"The post-tax discount is not compatible with this tax configuration."
+					).format(key[0], old[0], new[0])
+				)

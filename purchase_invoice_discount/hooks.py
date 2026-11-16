@@ -15,6 +15,7 @@ doc_events = {
 	"Purchase Invoice": {
 		"validate": "purchase_invoice_discount.purchase_invoice.events.on_validate",
 		"before_submit": "purchase_invoice_discount.purchase_invoice.events.on_before_submit",
+		"on_update_after_submit": "purchase_invoice_discount.purchase_invoice.events.on_update_after_submit",
 	},
 }
 
