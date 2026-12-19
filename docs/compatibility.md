@@ -16,7 +16,7 @@ Executed verification was available only on one disposable ERPNext v16 site. No 
 | ERPNext | `16.63.0`, branch `version-16`, commit `316a03a7b660b672b40f23c75c920128a924669e` |
 | Python | `3.14.0` |
 | MariaDB | `10.11.14-MariaDB` |
-| App | `purchase_invoice_discount` `0.1.0`, branch `review/pid-hardening`, tested code commit `7aaf8bfe65413fb086203efd98c2abfde4ace39a` |
+| App | `purchase_invoice_discount` `0.1.0`, branch `review/pid-hardening`, tested code commit `17360e107ab115f00bb8084cfb09d7bafccb8f3f` |
 
 The v16 site was created fresh, ERPNext installed, the app installed with `--site pid-v16.localhost`, and `allow_tests` enabled. The existing restored ACM site on the same server was not used for these tests.
 
@@ -24,7 +24,7 @@ The v16 site was created fresh, ERPNext installed, the app installed with `--sit
 
 | Suite | Result |
 |---|---|
-| `bench --site pid-v16.localhost run-tests --app purchase_invoice_discount` | **PASS** - 37 integration tests, 0 failures, 0 errors, 0 skips; `Ran 37 tests ... OK` |
+| `bench --site pid-v16.localhost run-tests --app purchase_invoice_discount` | **PASS** - 38 integration tests, 0 failures, 0 errors, 0 skips; `Ran 38 tests ... OK` |
 | `python -m unittest -v purchase_invoice_discount.tests.test_calculations` | **PASS** - 8 pure calculation tests, 0 failures, 0 skips; `Ran 8 tests ... OK` |
 | Runner `scripts/run-pid-matrix.sh 16 <bench>` | See final runner log / `pid-test-logs`; executed after code commit |
 
@@ -61,6 +61,7 @@ Notes:
 | Money | Invalid/negative/excess/100% and zero payable | PASS | `test_validation_rejects_bad_values_and_accounts`, `test_full_discount_zero_payable`, pure tests |
 | Money | Exchange rate and base/account currency GL | PASS | `test_foreign_currency_base_values` |
 | Money | Native rounding | PASS | `test_write_off_and_currency_rounding` |
+| Money | Foreign-currency base rounding difference (native base grand total vs summed rounded components) | PASS | `test_foreign_currency_base_grand_total_rounding_difference` (USD 84,739.95 at 3.7742, discount 9,229.12; base 332,966.79) |
 | Money | Cost center and dimensions | PASS (cost center, protected submitted cost center) | Custom mandatory Accounting Dimension fields were not separately tested |
 | Money | Cross-company, invalid, disabled, unapproved, colliding, incompatible-currency accounts | PASS | `test_validation_rejects_bad_values_and_accounts` |
 | Outstanding | Supplier GL, party, against voucher, active PLE | PASS | Fixed invoice test; v16 PLE uses `against_voucher_no` |

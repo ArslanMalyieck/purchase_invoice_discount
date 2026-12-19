@@ -113,9 +113,9 @@ PID_DISPOSABLE_SITE=pid-v16.localhost \
 Latest v16 execution:
 
 ```text
-Integration tests: 37 passed
+Integration tests: 38 passed
 Pure calculation tests: 8 passed
-Total: 45 passed, 0 failed, 0 skipped
+Total: 46 passed, 0 failed, 0 skipped
 ```
 
 The deterministic fixture module creates two dedicated test companies/currencies, chart of accounts, approved/unapproved discount accounts, VAT, payable, expense and bank accounts, fiscal year, cost centers, warehouse, items, supplier, payment terms and currency exchange rates. No live company names are used and missing mandatory fixtures fail tests instead of skipping.
