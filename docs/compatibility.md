@@ -16,7 +16,7 @@ Executed verification was available only on one disposable ERPNext v16 site. No 
 | ERPNext | `16.63.0`, branch `version-16`, commit `316a03a7b660b672b40f23c75c920128a924669e` |
 | Python | `3.14.0` |
 | MariaDB | `10.11.14-MariaDB` |
-| App | `purchase_invoice_discount` `0.1.0` on `review/pid-hardening`; exact tested commit recorded in test logs/final handoff |
+| App | `purchase_invoice_discount` `0.1.0`, branch `review/pid-hardening`, tested code commit `7aaf8bfe65413fb086203efd98c2abfde4ace39a` |
 
 The v16 site was created fresh, ERPNext installed, the app installed with `--site pid-v16.localhost`, and `allow_tests` enabled. The existing restored ACM site on the same server was not used for these tests.
 
