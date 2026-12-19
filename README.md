@@ -1,386 +1,141 @@
 # Purchase Invoice Discount Without Tax Impact
 
-A custom Frappe/ERPNext application that adds a **post-tax commercial discount** to Purchase Invoice without changing:
+A Frappe/ERPNext app that applies a **post-tax commercial discount** to a Purchase Invoice using one generated native `Purchase Taxes and Charges` row. It does not change item net rates/amounts, VAT rows, stock valuation or native GL/Payment Ledger posting.
 
-- item net rate
-- item net amount
-- individual VAT/tax rows
-- stock valuation
+The discount reduces the supplier payable and is credited to a dedicated, finance-approved Discount Account. It is designed for ERPNext v14, v15 and v16, with executed verification currently recorded on ERPNext v16 only (see `docs/compatibility.md`).
 
-The discount reduces the supplier payable and is posted to a finance-selected Discount Account.
-
-Tested on this bench:
-
-- Frappe `16.27.1`
-- ERPNext `16.28.0`
-- Python `3.14.6`
-- MariaDB `10.11.14`
-- Site: `localhost` (`erpnext.localhost`)
-- Company: `BOT Solutions`
-- Currency: `SAR`
-
-## Contents
-
-- [Business Result](#business-result)
-- [Installation](#installation)
-- [Configuration in the UI](#configuration-in-the-ui)
-- [Calculation Rules](#calculation-rules)
-- [Accounting and GL](#accounting-and-gl)
-- [Architecture](#architecture)
-- [Automated Tests](#automated-tests)
-- [Saudi VAT / ZATCA Notes](#saudi-vat--zatca-notes)
-- [v15 / v16 Compatibility](#v15--v16-compatibility)
-- [Deployment and Rollback](#deployment-and-rollback)
-- [Known Limitations](#known-limitations)
-
-## Business Result
-
-Example:
+## Business result
 
 ```text
 Net Total                     10,000.00
 VAT 15%                        1,500.00
 Grand Total before discount   11,500.00
-Special Discount               1,000.00
-Final Grand Total             10,500.00
-Outstanding Payable           10,500.00
+Special Discount (Actual, Deduct, Total) 1,000.00
+Final Grand Total / Payable   10,500.00
 ```
 
-The VAT row remains `1,500.00`. The item net rate remains `10,000.00`.
+The generated row is:
+
+```text
+charge_type          = Actual
+category             = Total
+add_deduct_tax       = Deduct
+included_in_print_rate = 0
+account_head         = dedicated approved Discount Account
+tax_amount           = positive for an invoice; negative for a full linked return
+marker field         = custom_is_purchase_invoice_discount = 1
+```
+
+`total_taxes_and_charges` shows `500.00` here because native ERPNext computes `Grand Total - Net Total`. That aggregate is **not the VAT amount**; VAT reporting must use the individual tax row / VAT GL account. Finance must approve the VAT and supplier-documentation treatment for the jurisdiction.
 
 ## Installation
 
-The app source is in this bench at:
-
-```text
-/home/arslan/frappe-bench/apps/purchase_invoice_discount
-```
-
-For a new bench/site:
-
 ```bash
-cd /home/arslan/frappe-bench
-bench get-app /path/to/purchase_invoice_discount
-bench --site your.site install-app purchase_invoice_discount
-bench --site your.site migrate
+cd /path/to/bench
+bench get-app https://github.com/ArslanMalyieck/purchase_invoice_discount.git
+# switch to the approved review commit/branch, then:
+bench --site <site> install-app purchase_invoice_discount
+bench --site <site> migrate
 bench build --app purchase_invoice_discount
-bench --site your.site clear-cache
+bench --site <site> clear-cache
 ```
 
-On this site it is already installed:
+New schema in this review adds `Account.custom_allow_purchase_invoice_discount` (label: **Allow Post-Tax Purchase Discount**, default `0`). After migration, Finance must enable this flag on each dedicated income/expense Discount Account before posting a discount. Existing custom fields are preserved; conflicting field types/options abort migration with an actionable message instead of overwriting customer customizations.
 
-```text
-purchase_invoice_discount 0.1.0
-```
+### Configuration
 
-Before deployment, take a backup:
+1. Create or select a dedicated leaf ledger account in the invoice company, normally an **Income** account such as "Discount Received" (an Expense ledger is also accepted).
+2. The account must be enabled and its currency must match the company currency. Payable, Receivable, Tax, Stock, Bank/Cash, Fixed Asset and valuation/COGS accounts are rejected.
+3. Enable **Allow Post-Tax Purchase Discount** on that Account (Finance approval).
+4. On a Purchase Invoice, check **Discount Without Tax Impact**, choose `Amount` or `Percentage`, enter the value and select the approved Discount Account.
+5. The account cannot be used by another tax row, an item expense account or the Supplier Payable account on the same invoice.
 
-```bash
-bench --site your.site backup
-```
+The feature is server-authoritative. UI preview is only an estimate at the currency precision; saved server values are authoritative.
 
-This implementation was deployed to `localhost` after taking:
+## Calculation and accounting
 
-```text
-sites/localhost/private/backups/20261116_102633-localhost-database.sql.gz
-```
+- Fixed Amount is in transaction currency.
+- Percentage is calculated against the fresh post-tax, pre-app-discount Grand Total; if a supported native Additional Discount on **Net Total** exists, that baseline already reflects it.
+- Inputs must be finite; percentage is 0-100; amount is non-negative and cannot exceed the absolute baseline. A 100% discount produces zero payable through native posting (no balancing hacks).
+- The discount row is appended last and uses transaction/base currency conversion natively.
+- Native Additional Discount on **Grand Total** or a non-trade/cash discount is explicitly rejected when this feature is active because v16 redistributes Actual rows into item net amounts and can alter VAT.
+- Native Additional Discount on **Net Total** (fixed or percentage) is supported and compared against a no-app control in tests.
+- Ordinary invoices with no feature intent and no generated row are left untouched; legacy draft marker rows and app-owned computed values are cleaned only as needed.
 
-## Configuration in the UI
-
-Open a Purchase Invoice and find the field near Additional Discount:
-
-**Discount Without Tax Impact** (`custom_discount_without_tax_impact`)
-
-When checked, these fields appear:
-
-- Discount Type: `Amount` or `Percentage`
-- Discount Percentage
-- Discount Amount
-- Special Discount Amount (read-only, calculated)
-- Discount Account (required if discount > 0)
-- Final Payable (read-only)
-
-The app writes one hidden generated row into **Purchase Taxes and Charges**:
-
-```text
-Charge Type       : Actual
-Category          : Total
-Add/Deduct Tax    : Deduct
-Account Head      : selected Discount Account
-Description       : Purchase Invoice Special Discount
-Amount            : calculated discount
-Marker field      : custom_is_purchase_invoice_discount = 1
-```
-
-The marker field is the reliable identity of the generated row. Description matching is not used.
-
-The discount controls do not affect a normal invoice until the checkbox is enabled.
-
-## Calculation Rules
-
-### Fixed Amount
-
-```text
-Discount = entered amount
-Final Grand Total = pre-discount post-tax Grand Total - discount
-```
-
-### Percentage
-
-```text
-Discount = pre-discount post-tax Grand Total × percentage / 100
-Final Grand Total = pre-discount post-tax Grand Total - discount
-```
-
-The percentage is calculated against the **pre-discount post-tax Grand Total**, not Net Total. For an invoice with standard Additional Discount, the special discount is applied after the standard discount and after all tax rows.
-
-Rules enforced server-side:
-
-- Discount Type must be Amount or Percentage.
-- Discount cannot be negative.
-- Percentage cannot exceed 100%.
-- Discount cannot exceed the pre-discount Grand Total.
-- Discount Account must exist, be a non-group account, be enabled, and belong to the invoice Company.
-- Exactly one generated marker row is allowed.
-- No other tax row may be added, removed, duplicated or changed in value.
-- If the checkbox is disabled, the generated row is removed and standard ERPNext totals are restored.
-- A submitted invoice's generated row and special-discount values cannot be changed.
-
-Supporting cases implemented and tested:
-
-- returns / Debit Note
-- cancellation
-- amendment
-- repeated save
-- item rate changes
-- tax rate changes
-- discount account changes
-- multiple tax rows
-- inclusive VAT
-- Actual tax rows
-- existing deduction rows
-- foreign currency
-- stock and non-stock items
-- Purchase Invoice from Purchase Order
-- Purchase Invoice from Purchase Receipt
-- advances
-- payment terms
-- multi-company
-- rounding
-
-## Accounting and GL
-
-For the example above, ERPNext posts:
+Invoice GL (same-currency unpaid service example):
 
 | Account | Debit | Credit |
 |---|---:|---:|
-| Purchase / Expense / Stock | 10,000.00 | |
-| VAT Input Account | 1,500.00 | |
-| Discount Received Account | | 1,000.00 |
-| Supplier Payable | | 10,500.00 |
+| Purchase expense | 10,000 | — |
+| Input VAT | 1,500 | — |
+| Discount received (approved) | — | 1,000 |
+| Supplier payable | — | 10,500 |
 
-The total is balanced: `Debit 11,500.00 = Credit 11,500.00`.
+Stock valuation remains `10,000`; the discount row has `category=Total`. Cost center and applicable accounting dimensions from the document/source are preserved on the generated row. Manual tax row injection is rejected: an existing non-discount row cannot be marked as generated, and only app-owned generated rows are removed/rebuilt.
 
-**Important correction to the illustrative table in the requirement:** For a Purchase Invoice, ERPNext posts an `Add` tax row (including input VAT) as a **debit** to the tax account, not a credit. The installed v16 source does this in `PurchaseInvoice.make_tax_gl_entries()`:
+### Lifecycle and protection
 
-```python
-dr_or_cr = "debit" if tax.add_deduct_tax == "Add" else "credit"
-```
+Hooks run at `before_validate`, `validate`, `before_submit`, `before_update_after_submit` and `on_update_after_submit`. Applying before native validation ensures native validation sees the final payable, payment schedule, advances and write-off. Ordinary no-discount invoices are no-op. Submitted discount fields, generated row values and financial dimensions are protected before native reposting; legitimate non-financial updates (for example print heading) remain allowed. Payment schedules and advances use native methods and rounded totals.
 
-A `Deduct` row is therefore a **credit** to the Discount Account. This is the correct ERPNext behavior and the app preserves it.
+## Debit Note / Purchase Return workflow
 
-The generated discount row has `category = Total`, not `Valuation`, so it does **not** change stock valuation. A stock Purchase Invoice test confirmed:
+ERPNext uses **Purchase Invoice** with `is_return=1` linked by `return_against` (UI: **Create → Debit Note**).
 
-- Stock value difference remains `10,000`
-- Discount Account credit is `1,000`
-- Supplier payable is `10,500`
+1. Submit the original discounted Purchase Invoice.
+2. Use **Create → Debit Note** / native `make_debit_note` or `make_return_doc` without manually editing the generated discount fields.
+3. On insert/submit, the app locks the submitted source invoice, validates it is a non-return same-company/supplier/currency/payable invoice with consistent posted discount, and uses the **source's posted discount amount, account and dimensions**. Any copied or tampered return-side custom values/marker rows are ignored/overwritten from the source.
+4. **Full linked return only**: the return must cover every original item row and quantity using the pinned ERPNext line mapping (`purchase_invoice_item`, with an unambiguous fallback for older branches). Partial returns against a discounted source fail closed with a Finance-review message. Normal returns against non-discounted invoices remain native.
+5. For an unpaid source, set **Update Outstanding for Self** (`update_outstanding_for_self`) to unchecked (`0`) for direct application: the original invoice outstanding decreases to zero and canceling the return restores it. With it checked (`1`), the return is a separate supplier credit; verify it through native **Payment Reconciliation** (covered by a v16 test).
+6. A second submitted return against the same source is rejected; the source row lock plus locked sibling check prevent duplicate full reversals (including concurrent submits in one transaction). Standalone returns cannot inject discount values; returns against a source with no posted discount do not invent a reversal.
+7. For an already paid original, native handling is preserved; the source does not get an invented negative amount due.
 
-### `total_taxes_and_charges` behavior
+The return document reverses the posted discount row with a negative `tax_amount`; full return Grand Total `-10,500.00`, VAT row `-1,500.00`, discount account debit `1,000.00`, supplier debit `10,500.00`.
 
-Native ERPNext recalculates:
+## Compatibility summary
 
-```text
-total_taxes_and_charges = Grand Total - Net Total = 500
-taxes_and_charges_added = 1,500
-taxes_and_charges_deducted = 1,000
-```
+| Target | Status | Evidence |
+|---|---|---|
+| ERPNext v16 | **PASS** | Executed on disposable `pid-v16.localhost` in `/home/frappe/frappe-acm-v16`; Frappe `16.66.0` (`e3c5247`), ERPNext `16.63.0` (`316a03a`), Python `3.14.0`, MariaDB `10.11.14` |
+| ERPNext v15 | **NOT RUN** | No disposable v15 Bench executed in this review |
+| ERPNext v14 | **NOT RUN** | No disposable v14 Bench executed in this review |
 
-The individual VAT row remains `1,500`. Any downstream report that interprets `total_taxes_and_charges` as the VAT amount should be reviewed and should instead use the tax rows or the VAT account GL. This is a native consequence of using an actual deduction row and is documented rather than hidden.
+See `docs/compatibility.md` for exact matrix, limitations, unrun checks, rollout/rollback and review branch details.
 
-## Architecture
-
-```text
-purchase_invoice_discount/
-├── LICENSE
-├── README.md
-├── pyproject.toml
-└── purchase_invoice_discount/
-    ├── __init__.py
-    ├── hooks.py
-    ├── install.py
-    ├── modules.txt
-    ├── patches.txt
-    ├── public/
-    │   └── js/
-    │       └── purchase_invoice.js
-    ├── purchase_invoice/
-    │   ├── __init__.py
-    │   ├── calculations.py
-    │   ├── events.py
-    │   └── validations.py
-    ├── patches/
-    │   ├── __init__.py
-    │   └── v1/
-    │       ├── __init__.py
-    │       └── create_custom_fields.py
-    └── tests/
-        ├── __init__.py
-        ├── test_calculations.py
-        └── test_purchase_invoice_discount.py
-```
-
-Key implementation points:
-
-- `hooks.py`: `doc_events` for `validate`, `before_submit`, `on_update_after_submit`; `doctype_js`; install/migrate hooks.
-- `install.py`: idempotent Custom Field creation and marker copy protection.
-- `calculations.py`: pure Decimal arithmetic.
-- `validations.py`: account validation, marker uniqueness, tax snapshot/invariance.
-- `events.py`: server-authoritative synchronization and payment schedule refresh.
-- `public/js/purchase_invoice.js`: visibility, dependencies and preview only; never the accounting authority.
-
-No ERPNext or Frappe core file is modified. No core method is monkey-patched.
-
-## Automated Tests
-
-Run:
+## Tests
 
 ```bash
-cd /home/arslan/frappe-bench
-bench --site localhost run-tests --app purchase_invoice_discount
+# Disposable site only; see scripts/run-pid-matrix.sh
+PID_DISPOSABLE_SITE=pid-v16.localhost \
+  bash /absolute/path/to/bench/apps/purchase_invoice_discount/scripts/run-pid-matrix.sh \
+  16 /absolute/path/to/bench
 ```
 
-Latest result:
+Latest v16 execution:
 
 ```text
-23 integration tests: OK
-5 pure calculation tests: OK
-Total: 28 tests
+Integration tests: 37 passed
+Pure calculation tests: 8 passed
+Total: 45 passed, 0 failed, 0 skipped
 ```
 
-The integration suite creates and submits synthetic documents inside `IntegrationTestCase` transactions and rolls them back. It does not leave permanent test invoices, suppliers, accounts or stock entries.
+The deterministic fixture module creates two dedicated test companies/currencies, chart of accounts, approved/unapproved discount accounts, VAT, payable, expense and bank accounts, fiscal year, cost centers, warehouse, items, supplier, payment terms and currency exchange rates. No live company names are used and missing mandatory fixtures fail tests instead of skipping.
 
-Test coverage includes:
+## Known limitations and caveats
 
-- no discount / standard behavior
-- fixed amount and percentage
-- VAT unchanged
-- GL balance, supplier payable, discount account
-- inclusive VAT
-- multiple taxes
-- Actual tax rows and existing deductions
-- foreign currency and base conversion
-- stock valuation and GL
-- Purchase Order and Purchase Receipt links
-- advances
-- payment terms
-- returns, cancellation, amendment
-- repeated save and duplicate marker removal
-- checkbox disable
-- submitted-document protection
-- multi-company
-- currency rounding
+- Only Purchase Invoice; one generated discount row per invoice.
+- Partial returns against discounted invoices are blocked until Finance approves an allocation method.
+- Native Additional Discount on Grand Total / non-trade cash discount cannot be combined with an active app discount.
+- The app does not change ERPNext/Frappe core or posted ledger rows, does not use SQL writes/JEs/monkey patches, and does not post accounting outside native GL/PLE/SLE/SLE-repost/cancel paths.
+- VAT reporting must use individual tax rows or VAT GL, not `total_taxes_and_charges`. Finance approval of supplier documentation and reporting is required.
+- Existing historical rows with a legacy marker/description are not rewritten. The install/migrate upgrade checks field conflicts and preserves existing field layout/values; legacy rows are not renamed by description.
+- `before_update_after_submit` protection only blocks changes to discount fields, generated rows and their dimensions; it does not override native protection for other fields.
+- Manual Desk/browser/print and AP report UI checks are human checks and are recorded separately in `docs/compatibility.md`; the automated suite verifies GL/PLE/outstanding/report inputs and native reconciliation.
+- No production deployment or production data was touched by this review.
 
-## Saudi VAT / ZATCA Notes
+## Rollout and rollback
 
-- The app is Purchase Invoice only.
-- The individual VAT row is unchanged.
-- The VAT account GL debit is unchanged.
-- The discount is a commercial deduction, not a VAT adjustment.
-- KSA Compliance/ZATCA in this bench hooks Sales Invoice/POS Invoice, not Purchase Invoice. No ZATCA XML output is changed by this app.
-- Purchase Invoice print output shows Net Total, the VAT row, the discount row and the reduced Grand Total. Standard print formats use the native tax table, so the discount row and unchanged VAT row are visible.
-- Finance must confirm the VAT reporting treatment for any commercial discount in the jurisdiction. Matching account and amount does not itself establish tax legality.
-- If a report sums only `total_taxes_and_charges`, it will show `500` (VAT 1,500 minus discount 1,000). Use tax-row or GL-based VAT reports. This is a known native ERPNext limitation of deduction rows, not a VAT change.
-
-## v15 / v16 Compatibility
-
-Runtime verified on ERPNext `16.28.0`.
-
-Static source comparison against upstream ERPNext `version-15` confirmed the same relevant behavior:
-
-- `calculate_taxes()` keeps `tax_amount` for `Actual` rows and applies `add_deduct_tax == "Deduct"` with a negative multiplier.
-- `get_tax_amount_if_for_valuation_or_deduction()` treats `Total` deduction rows as non-valuation.
-- `PurchaseInvoice.make_tax_gl_entries()` uses:
-  ```python
-  dr_or_cr = "debit" if tax.add_deduct_tax == "Add" else "credit"
-  ```
-  in both v15 and v16.
-- The app does not override core controllers or use v16-only calculation APIs.
-- Test imports fall back to `frappe.tests.utils.FrappeTestCase` on v15.
-
-Not yet executed on a live v15 site in this bench. Before production on v15, run the same test suite on a v15 staging site. The app intentionally uses only stable document hooks and native tax-row behavior.
-
-## Deployment and Rollback
-
-### Install/update
-
-```bash
-bench --site your.site backup
-bench --site your.site install-app purchase_invoice_discount
-bench --site your.site migrate
-bench build --app purchase_invoice_discount
-bench --site your.site clear-cache
-```
-
-### Uninstall
-
-```bash
-bench --site your.site backup
-bench --site your.site uninstall-app purchase_invoice_discount
-bench --site your.site migrate
-```
-
-Uninstalling removes the Custom Fields, but does not delete or rewrite already submitted Purchase Invoices, GL Entries or tax rows. Submitted invoices keep their tax table values. Finance must review existing documents and reports before uninstalling.
-
-### Restore
-
-```bash
-bench --site your.site restore /path/to/database.sql.gz
-```
-
-Stop users and take an application-consistent backup before production restore.
-
-## Known Limitations
-
-- The feature is Purchase Invoice only.
-- The generated discount row is a native ERPNext tax deduction row. It affects `total_taxes_and_charges`, as documented above.
-- The special discount is applied after standard ERPNext Additional Discount and after all taxes.
-- Stock valuation is intentionally unchanged. If finance wants the discount capitalized into stock value, this app does not do that.
-- Only one special discount per invoice is supported.
-- Partial allocation of a single special discount across documents is not supported.
-- The discount account is user-selected; the app does not guess a default.
-- Multi-currency is supported through native ERPNext conversion, but the discount currency is the invoice transaction currency.
-- Direct database updates are outside application control. Use standard permissions and audit controls.
-- Custom field creation preserves existing site layout; if a site already has a field with the same fieldname, the app does not overwrite it.
-- The app does not create payment entries, submit invoices, post journal entries or change POS settings.
-
-## Verification Snapshot
-
-Acceptance example from the integration test:
-
-```text
-Input:
-  Item rate / Net Total       10,000.00
-  VAT 15%                      1,500.00
-  Grand Total before discount 11,500.00
-  Special Discount             1,000.00
-
-Output:
-  Net Total                   10,000.00
-  VAT row                      1,500.00
-  Special Discount row         1,000.00
-  Grand Total / Payable       10,500.00
-  GL Debit total              11,500.00
-  GL Credit total             11,500.00
-```
-
-No permanent test financial records were created on `localhost`.
+1. Take an application-consistent DB/files backup and verify restore on a staging site.
+2. Deploy the approved review commit; run `bench migrate` (verify migration twice on a disposable copy) and `bench build --app purchase_invoice_discount`.
+3. Finance enables **Allow Post-Tax Purchase Discount** only on dedicated approved accounts.
+4. Test a fixed invoice, percentage invoice, full Debit Note, direct-application and separate-credit modes before go-live; verify VAT reports from VAT account/rows.
+5. **Rollback:** stop writes, restore the verified backup or revert app commit and migrate; do not simply uninstall if historical submitted invoices contain generated discount rows and marker metadata is needed for returns/audit. Restore after new postings requires Finance-approved reconciliation.

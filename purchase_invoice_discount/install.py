@@ -1,6 +1,8 @@
 import frappe
+from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
+from .purchase_invoice.validations import APPROVED_ACCOUNT_FIELD
 
 CHECKBOX_FIELD = "custom_discount_without_tax_impact"
 MARKER_FIELD = "custom_is_purchase_invoice_discount"
@@ -88,11 +90,61 @@ def get_custom_fields():
 				"print_hide": 1,
 			},
 		],
+		"Account": [
+			{
+				"fieldname": APPROVED_ACCOUNT_FIELD,
+				"fieldtype": "Check",
+				"label": "Allow Post-Tax Purchase Discount",
+				"default": "0",
+				"insert_after": "account_type",
+				"description": (
+					"Finance-approved account allowed to receive the generated post-tax "
+					"Purchase Invoice discount row. Only dedicated income/expense discount "
+					"ledger accounts should be enabled."
+				),
+			},
+		],
 	}
 
 
+def _validate_no_field_conflicts():
+	for doctype, fields in get_custom_fields().items():
+		meta = frappe.get_meta(doctype)
+		for desired in fields:
+			fieldname = desired["fieldname"]
+			custom_name = f"{doctype}-{fieldname}"
+			if frappe.db.exists("Custom Field", custom_name):
+				existing = frappe.db.get_value(
+					"Custom Field", custom_name, ["fieldtype", "options"], as_dict=True
+				)
+				if existing.fieldtype != desired["fieldtype"]:
+					frappe.throw(
+						_(
+							"Custom Field {0} already exists with field type {1}, but this app "
+							"requires {2}. Resolve the conflicting customization before migrating."
+						).format(custom_name, existing.fieldtype, desired["fieldtype"])
+					)
+				if desired["fieldtype"] in ("Link", "Select"):
+					if (existing.options or "") != (desired.get("options") or ""):
+						frappe.throw(
+							_(
+								"Custom Field {0} already exists with options {1}, but this app "
+								"requires {2}. Resolve the conflicting customization before migrating."
+							).format(custom_name, existing.options or "", desired.get("options") or "")
+						)
+			elif meta.has_field(fieldname):
+				frappe.throw(
+					_(
+						"Field {0} already exists on {1} as a non-app field. Rename or remove it "
+						"before installing purchase_invoice_discount."
+					).format(fieldname, doctype)
+				)
+
+
 def ensure_custom_fields():
-	# update=False preserves any site-specific layout or label changes.
+	_validate_no_field_conflicts()
+	# update=False preserves any site-specific layout or label changes while
+	# creating fields that are missing after an upgrade.
 	create_custom_fields(get_custom_fields(), update=False)
 	# The generated row marker must survive copy_doc() so returns, amendments
 	# and duplicate documents can remove and rebuild exactly one generated row.
@@ -102,6 +154,7 @@ def ensure_custom_fields():
 			frappe.db.set_value("Custom Field", marker, "no_copy", 0)
 	frappe.clear_cache(doctype="Purchase Invoice")
 	frappe.clear_cache(doctype="Purchase Taxes and Charges")
+	frappe.clear_cache(doctype="Account")
 
 
 def after_install():

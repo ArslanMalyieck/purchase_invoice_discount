@@ -7,7 +7,8 @@ DISCOUNT_TYPE_PERCENTAGE = "Percentage"
 DISCOUNT_TYPES = (DISCOUNT_TYPE_AMOUNT, DISCOUNT_TYPE_PERCENTAGE)
 
 
-def _decimal(value):
+def as_decimal(value):
+	"""Return a finite Decimal for a numeric input, otherwise raise ValueError."""
 	try:
 		number = Decimal(str(value if value is not None else 0))
 	except (InvalidOperation, ValueError):
@@ -17,9 +18,18 @@ def _decimal(value):
 	return number
 
 
+# Backward-compatible private alias used by older callers.
+_decimal = as_decimal
+
+
 def quantize(value, precision=2):
 	step = Decimal(1).scaleb(-int(precision))
-	return _decimal(value).quantize(step, rounding=ROUND_HALF_UP)
+	return as_decimal(value).quantize(step, rounding=ROUND_HALF_UP)
+
+
+def amounts_equal(left, right, precision=2):
+	"""Compare two amounts at the given decimal precision."""
+	return quantize(left, precision) == quantize(right, precision)
 
 
 def compute_discount(pre_grand_total, discount_type, amount=None, percentage=None, precision=2):
@@ -28,13 +38,18 @@ def compute_discount(pre_grand_total, discount_type, amount=None, percentage=Non
 	The special discount is a post-tax deduction. For a normal invoice the
 	deduction row amount is positive. For a return (negative grand total) the
 	row amount is negative so the discount reverses the original deduction.
+	All return values are Decimals already quantized to the given precision.
 	"""
+	precision = int(precision)
+	if precision < 0:
+		raise ValueError("Precision cannot be negative")
+
 	pre_total = quantize(pre_grand_total, precision)
 	if discount_type not in DISCOUNT_TYPES:
 		raise ValueError("Discount Type must be Amount or Percentage")
 
 	if discount_type == DISCOUNT_TYPE_PERCENTAGE:
-		percent = _decimal(percentage)
+		percent = as_decimal(percentage)
 		if percent < 0:
 			raise ValueError("Discount Percentage cannot be negative")
 		if percent > 100:

@@ -13,8 +13,10 @@ doctype_js = {
 
 doc_events = {
 	"Purchase Invoice": {
+		"before_validate": "purchase_invoice_discount.purchase_invoice.events.on_before_validate",
 		"validate": "purchase_invoice_discount.purchase_invoice.events.on_validate",
 		"before_submit": "purchase_invoice_discount.purchase_invoice.events.on_before_submit",
+		"before_update_after_submit": "purchase_invoice_discount.purchase_invoice.events.on_before_update_after_submit",
 		"on_update_after_submit": "purchase_invoice_discount.purchase_invoice.events.on_update_after_submit",
 	},
 }
