@@ -261,11 +261,17 @@ def _ensure_currency_exchange():
 	elif not frappe.db.get_value("Currency", "USD", "enabled"):
 		frappe.db.set_value("Currency", "USD", "enabled", 1)
 	exchange_date = (date.today() - timedelta(days=1)).isoformat()
-	for from_currency, to_currency, rate in (("USD", COMPANY_CURRENCY, 3.6725),):
-		if not frappe.db.exists(
+	for from_currency, to_currency, rate in (("USD", COMPANY_CURRENCY, 3.7742),):
+		existing = frappe.db.get_value(
 			"Currency Exchange",
 			{"from_currency": from_currency, "to_currency": to_currency, "date": exchange_date},
-		):
+			"name",
+		)
+		if existing:
+			frappe.db.set_value(
+				"Currency Exchange", existing, {"exchange_rate": rate, "for_buying": 1, "for_selling": 1}
+			)
+		else:
 			frappe.get_doc(
 				{
 					"doctype": "Currency Exchange",

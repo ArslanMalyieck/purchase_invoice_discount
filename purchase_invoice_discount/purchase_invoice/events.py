@@ -363,16 +363,26 @@ def _apply_inner(doc):
 
 	row_base_precision = int(row.precision("base_tax_amount_after_discount_amount"))
 	row_base_amount = row.get("base_tax_amount_after_discount_amount")
-	expected_row_base = q(
-		signed_amount * as_decimal(doc.get("conversion_rate") or 1), row_base_precision
-	)
+	conversion_rate = as_decimal(doc.get("conversion_rate") or 1)
+	expected_row_base = q(signed_amount * conversion_rate, row_base_precision)
 	if q(row_base_amount, row_base_precision) != expected_row_base:
 		frappe.throw(_("Generated discount row base amount does not match the native currency conversion."))
-	if q(
-		doc.get("base_grand_total"), base_precision
-	) != q(pre_base_total - q(row_base_amount, base_precision), base_precision):
+	# Native ERPNext derives base_grand_total from the converted transaction Grand
+	# Total. Summing individually rounded base components can differ by one minor
+	# unit in foreign currency (e.g. USD -> SAR at a non-trivial exchange rate).
+	expected_base_final = q(expected_final * conversion_rate, base_precision)
+	if q(doc.get("base_grand_total"), base_precision) != expected_base_final:
 		frappe.throw(
 			_("Special discount calculation did not produce the expected base Grand Total.")
+		)
+	unit = q(1, base_precision)
+	base_component_delta = abs(
+		q(doc.get("base_grand_total"), base_precision)
+		- q(pre_base_total - q(row_base_amount, base_precision), base_precision)
+	)
+	if base_component_delta > unit:
+		frappe.throw(
+			_("Special discount base Grand Total does not reconcile with the generated discount row.")
 		)
 
 	doc.set("custom_discount_computed_amount", float(discount))

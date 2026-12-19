@@ -394,18 +394,40 @@ class PurchaseInvoiceDiscountTests(IntegrationTestCase):
 
 	def test_foreign_currency_base_values(self):
 		doc = self.make_invoice(
-			rate=1000, discount_amount=100, currency="USD", conversion_rate=3.6725
+			rate=1000, discount_amount=100, currency="USD", conversion_rate=3.7742
 		)
 		self.assertEqual(flt(doc.net_total), 1000)
 		self.assertEqual(flt(doc.grand_total), 1050)
-		self.assertEqual(flt(doc.base_grand_total, 2), 3856.13)
+		self.assertEqual(flt(doc.base_grand_total, 2), 3962.91)
 		vat_row = next(row for row in doc.taxes if not row.custom_is_purchase_invoice_discount)
 		self.assertEqual(flt(vat_row.tax_amount_after_discount_amount), 150)
 		discount_row = next(row for row in doc.taxes if row.custom_is_purchase_invoice_discount)
-		self.assertEqual(flt(discount_row.base_tax_amount_after_discount_amount, 2), 367.25)
+		self.assertEqual(flt(discount_row.base_tax_amount_after_discount_amount, 2), 377.42)
 		doc.submit()
 		rows = self.gl(doc.name)
-		self.assertEqual(flt(self.entry(rows, doc.credit_to).credit), 3856.13)
+		self.assertEqual(flt(self.entry(rows, doc.credit_to).credit), 3962.91)
+		self.assertEqual(flt(sum(row.debit - row.credit for row in rows), 2), 0)
+
+	def test_foreign_currency_base_grand_total_rounding_difference(self):
+		# Reproduces native base rounding where summing individually rounded base
+		# components differs by 0.01 from converting the transaction Grand Total.
+		doc = self.make_invoice(
+			rate=84739.95,
+			discount_amount=9229.12,
+			currency="USD",
+			conversion_rate=3.7742,
+		)
+		self.assertEqual(flt(doc.net_total), 84739.95)
+		self.assertEqual(flt(doc.grand_total), 88221.82)
+		self.assertEqual(flt(doc.base_grand_total, 2), 332966.79)
+		vat_row = next(row for row in doc.taxes if not row.custom_is_purchase_invoice_discount)
+		self.assertEqual(flt(vat_row.tax_amount), 12710.99)
+		self.assertEqual(flt(vat_row.base_tax_amount_after_discount_amount), 47973.82)
+		discount_row = next(row for row in doc.taxes if row.custom_is_purchase_invoice_discount)
+		self.assertEqual(flt(discount_row.tax_amount), 9229.12)
+		self.assertEqual(flt(discount_row.base_tax_amount_after_discount_amount, 2), 34832.54)
+		doc.submit()
+		rows = self.gl(doc.name)
 		self.assertEqual(flt(sum(row.debit - row.credit for row in rows), 2), 0)
 
 	def test_stock_valuation_is_not_reduced(self):
